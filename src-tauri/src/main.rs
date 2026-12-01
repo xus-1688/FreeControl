@@ -431,6 +431,7 @@ fn main() {
             window_drag::move_window_drag,
             window_drag::end_window_drag,
             key_bar::press_floating_key,
+            key_bar::begin_floating_drag,
             download::get_proxy_list,
             download::add_proxy_address,
             download::remove_proxy_address,

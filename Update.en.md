@@ -2,6 +2,13 @@
 
 <a href="Update.md">中文</a> | English
 
+## v2.9.0
+
+### New
+
+- A floating key bar now sits below the mirror window: volume down, power and volume up send the matching phone keys, and the Move Window button beside them drags the current mirror window while held. The bar appears only while the mirror window is in the foreground, and clicking it does not take focus away from the window.
+- When the mirror window returns to the foreground, FreeControl sends a wake key so the phone screen turns on; sessions started with the screen off, with power-on disabled, from the camera, or on a virtual display are left alone.
+
 ## v2.8.0
 
 ### New

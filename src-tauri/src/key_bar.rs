@@ -2,15 +2,20 @@
 //!
 //! scrcpy 的投屏窗口不属于本应用，没法往里加按钮。这里单独创建一个小型、置顶、
 //! 不抢焦点的窗口，只在**投屏窗口本身位于前台**时贴到它的内容区下方，提供
-//! 音量 − / 电源 / 音量 + 三个按键；按键经 `adb shell input keyevent` 发给该窗口
-//! 对应的设备。
+//! 「移动窗口」与音量 − / 电源 / 音量 + 四个按键；移动复用 `window_drag` 的拖动
+//! 命令，按键经 `adb shell input keyevent` 发给该窗口对应的设备。
 //!
 //! 几何一律按**物理像素**计算（Win32 与 scrcpy 同一坐标系）；悬浮条的尺寸从它自己的
 //! 窗口矩形读取，不写死逻辑尺寸，跨 DPI 屏由系统与 `SetWindowPos` 处理。
 //!
 //! 隐藏条件：投屏窗口不在前台（被其它窗口盖住、最小化、已关闭），或会话已结束。
-//! 跟随线程每 [`TICK`] 检查一次；只在可见性变化时调用 `ShowWindow`，其余拍只对齐位置。
+//! 跟随线程每 [`TICK`] 检查一次；只在可见性变化时调用 `ShowWindow`，位置变化时才 `SetWindowPos`。
 //! 悬浮条自身带 `WS_EX_NOACTIVATE`，点按钮不会把前台从投屏窗口抢走。
+//!
+//! 投屏窗口重新回到前台（悬浮条由隐藏转为显示）时，顺带向设备补发 `KEYCODE_WAKEUP`：
+//! 手机息屏后画面是黑的，回到窗口时先点亮屏幕更符合直觉。用户显式指定了
+//! `--turn-screen-off` / `--no-power-on`，或画面不来自主屏（摄像头 / 虚拟显示器 /
+//! 其它 display）时不打扰。
 
 use crate::ui_message::{codes, UserError};
 use std::time::Duration;
@@ -19,7 +24,7 @@ use tauri::AppHandle;
 /// 跟随线程的检查间隔：前台窗口变化要尽快反映，又不必每帧都查。
 const TICK: Duration = Duration::from_millis(35);
 /// 悬浮条的初始逻辑尺寸；实际物理尺寸随显示器 DPI 缩放，位置计算读窗口矩形。
-const BAR_WIDTH: f64 = 132.0;
+const BAR_WIDTH: f64 = 168.0;
 const BAR_HEIGHT: f64 = 40.0;
 
 /// 悬浮条上的按键（与前端 `FloatingKey` 一一对应）。
@@ -65,6 +70,17 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     }
 }
 
+/// scrcpy 目录里的 adb；环境未就绪或文件缺失时返回带说明的错误。
+#[cfg(windows)]
+fn adb_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = crate::scrcpy::scrcpy_dir(app)?;
+    let adb = dir.join(crate::assets::ADB_BIN);
+    if !adb.is_file() {
+        return Err(format!("未找到 {}", adb.display()));
+    }
+    Ok(adb)
+}
+
 /// 发送悬浮条上的一个按键；目标取当前位于前台的投屏窗口对应的设备。
 #[tauri::command]
 pub async fn press_floating_key(app: AppHandle, key: String) -> Result<(), UserError> {
@@ -75,13 +91,8 @@ pub async fn press_floating_key(app: AppHandle, key: String) -> Result<(), UserE
         let Some(connection_id) = imp::target_connection() else {
             return Err(UserError::new(codes::KEY_BAR_NO_TARGET));
         };
-        let dir = crate::scrcpy::scrcpy_dir(&app)
+        let adb = adb_path(&app)
             .map_err(|e| UserError::new(codes::KEY_BAR_UNSUPPORTED).with_detail(e))?;
-        let adb = dir.join(crate::assets::ADB_BIN);
-        if !adb.is_file() {
-            return Err(UserError::new(codes::KEY_BAR_UNSUPPORTED)
-                .with_detail(format!("未找到 {}", adb.display())));
-        }
         let code = parsed.keycode();
         // adb 可能因设备卡顿等上几秒；放到阻塞线程，避免拖住 IPC。
         let sent = tauri::async_runtime::spawn_blocking(move || {
@@ -107,6 +118,36 @@ pub async fn press_floating_key(app: AppHandle, key: String) -> Result<(), UserE
         let _ = (&app, parsed);
         Err(UserError::new(codes::KEY_BAR_UNSUPPORTED))
     }
+}
+
+/// 从悬浮条开始拖动它下方的投屏窗口；移动、结束复用 `window_drag` 的命令。
+///
+/// 与按键一样，目标必须是**此刻**仍在前台的投屏窗口，避免前台刚切走时误拖别的窗口。
+#[tauri::command]
+pub fn begin_floating_drag(app: AppHandle) -> Result<(), UserError> {
+    #[cfg(windows)]
+    {
+        let (device_id, window) =
+            imp::target_for_drag().ok_or_else(|| UserError::new(codes::KEY_BAR_NO_TARGET))?;
+        crate::window_drag::begin_on(&app, &device_id, window)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err(UserError::new(codes::KEY_BAR_UNSUPPORTED))
+    }
+}
+
+/// 回到前台时是否补发唤醒键：只有镜像主屏、且用户没有显式要求息屏 / 不上电时才点亮。
+#[cfg(windows)]
+fn wakes_screen_on_show(args: &[String]) -> bool {
+    !args.iter().any(|arg| {
+        arg == "--turn-screen-off"
+            || arg == "--no-power-on"
+            || arg == "--video-source=camera"
+            || arg.starts_with("--new-display")
+            || arg.starts_with("--display-id=")
+    })
 }
 
 /// 屏幕 / 内容区矩形（物理像素；右、下为开区间）。
@@ -157,24 +198,37 @@ mod imp {
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
-    /// 当前悬浮条绑定的投屏窗口与设备连接标识（跟随线程维护，按键命令读取）。
+    /// 当前悬浮条绑定的投屏窗口与设备标识（跟随线程维护，按键 / 拖动命令读取）。
     #[derive(Clone)]
     struct Target {
         window: isize,
+        device_id: String,
         connection_id: String,
+        /// 投屏窗口回到前台时是否补发唤醒键（显式息屏 / 画面不来自主屏时为 false）。
+        wake_on_show: bool,
     }
 
     static TARGET: Mutex<Option<Target>> = Mutex::new(None);
 
-    /// 按键目标：必须**此刻**仍是前台的投屏窗口，避免前台刚切走、点击迟到的竞态。
-    pub(super) fn target_connection() -> Option<String> {
+    /// 必须**此刻**仍是前台的投屏窗口，避免前台刚切走、点击迟到的竞态。
+    fn foreground_target() -> Option<Target> {
         let target = TARGET.lock().unwrap().clone()?;
         // SAFETY: 只读当前前台窗口句柄。
         let foreground = unsafe { GetForegroundWindow() };
         if foreground.is_null() || foreground as isize != target.window {
             return None;
         }
-        Some(target.connection_id)
+        Some(target)
+    }
+
+    /// 按键目标：前台投屏窗口对应的设备连接标识。
+    pub(super) fn target_connection() -> Option<String> {
+        foreground_target().map(|t| t.connection_id)
+    }
+
+    /// 拖动目标：前台投屏窗口的窗口句柄与设备 id。
+    pub(super) fn target_for_drag() -> Option<(String, isize)> {
+        foreground_target().map(|t| (t.device_id, t.window))
     }
 
     pub(super) fn start(app: &AppHandle) -> Result<(), String> {
@@ -228,6 +282,8 @@ mod imp {
         let mut last_lookup: Option<Instant> = None;
         // 上次摆放的位置：窗口没动时不必每拍都 `SetWindowPos`（会白白触发 WM_WINDOWPOSCHANGED）。
         let mut last_pos: Option<(i32, i32)> = None;
+        // 上次补发唤醒键的时间：快速反复切换前台时不必每次都拉起 adb。
+        let mut last_wake: Option<Instant> = None;
         loop {
             std::thread::sleep(TICK);
             let foreground = unsafe { GetForegroundWindow() };
@@ -276,15 +332,24 @@ mod imp {
             }
             // 间距随窗口尺寸缩放（40 逻辑像素高时约 7 物理像素）。
             let (x, y) = place(client, bar_w, bar_h, work, (bar_h / 6).max(4));
-            if !shown || last_pos != Some((x, y)) {
+            let was_hidden = !shown;
+            if was_hidden || last_pos != Some((x, y)) {
                 // 先摆好再显示，避免在上一位置闪一帧。
                 // SAFETY: 两个句柄均来自本进程或刚查到的存活窗口；不改变尺寸、不激活。
                 unsafe {
                     SetWindowPos(bar, HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
-                    if !shown {
+                    if was_hidden {
                         ShowWindow(bar, SW_SHOWNOACTIVATE);
                         shown = true;
                     }
+                }
+                // 回到窗口时点亮屏幕；两秒内反复切换前台不重复发。
+                if was_hidden
+                    && target.wake_on_show
+                    && last_wake.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
+                {
+                    last_wake = Some(now);
+                    wake_screen(&app, &target.connection_id);
                 }
                 last_pos = Some((x, y));
             }
@@ -326,10 +391,41 @@ mod imp {
             .into_iter()
             .find(|r| r.pid == pid)?;
         let window = crate::window_drag::mirror_window(pid)?;
+        let wake_on_show = super::wakes_screen_on_show(&record.args);
         Some(Target {
             window,
+            device_id: record.device_id,
             connection_id: record.connection_id,
+            wake_on_show,
         })
+    }
+
+    /// 投屏窗口回到前台时点亮设备屏幕。
+    ///
+    /// `KEYCODE_WAKEUP` 只负责亮屏，屏幕已亮时是无害的空操作；放到独立线程发送，
+    /// 不拖住 35ms 的跟随循环。
+    fn wake_screen(app: &AppHandle, connection_id: &str) {
+        let adb = match super::adb_path(app) {
+            Ok(adb) => adb,
+            Err(e) => {
+                crate::logger::warn("keybar", format!("点亮屏幕失败：{e}"));
+                return;
+            }
+        };
+        let connection_id = connection_id.to_string();
+        std::thread::spawn(move || {
+            let args = [
+                "-s",
+                connection_id.as_str(),
+                "shell",
+                "input",
+                "keyevent",
+                "224",
+            ];
+            if let Err(e) = crate::device::run_captured(&adb, &args, Duration::from_secs(6)) {
+                crate::logger::warn("keybar", format!("点亮屏幕失败：{e}"));
+            }
+        });
     }
 
     fn rect_of(rect: RECT) -> Rect {
@@ -463,6 +559,23 @@ mod tests {
         let client = rect(0, 0, 100, 20);
         let work = rect(0, 0, 100, 30);
         assert_eq!(place(client, 132, 40, work, 6), (0, 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wakes_the_screen_only_for_plain_display_windows() {
+        let args = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(wakes_screen_on_show(&args(&[])));
+        assert!(wakes_screen_on_show(&args(&[
+            "--no-audio",
+            "--window-x=10",
+        ])));
+        assert!(!wakes_screen_on_show(&args(&["--turn-screen-off"])));
+        assert!(!wakes_screen_on_show(&args(&["--no-power-on"])));
+        assert!(!wakes_screen_on_show(&args(&["--video-source=camera"])));
+        assert!(!wakes_screen_on_show(&args(&["--new-display"])));
+        assert!(!wakes_screen_on_show(&args(&["--new-display=1920x1080"])));
+        assert!(!wakes_screen_on_show(&args(&["--display-id=2"])));
     }
 
     #[test]

@@ -167,14 +167,18 @@ export const endWindowDrag = (): Promise<void> => invoke('end_window_drag');
 
 // ── 投屏悬浮按键条（`key_bar`）──
 //
-// 悬浮条是独立的小窗口（keybar.html），三个按钮把音量 / 电源键发给当前前台的投屏设备。
-// 目标由后端按前台窗口与会话记录匹配，前端不需要传设备标识。
+// 悬浮条是独立的小窗口（keybar.html）：三个按键把音量 / 电源键发给当前前台的投屏设备，
+// 移动按钮复用 `window_drag` 的拖动命令。目标都由后端按前台窗口与会话记录匹配，
+// 前端不需要传设备标识。
 
 export type FloatingKey = 'volumeDown' | 'volumeUp' | 'power';
 
 /** 向当前前台的投屏设备发送一个 Android 按键。 */
 export const pressFloatingKey = (key: FloatingKey): Promise<void> =>
   invoke('press_floating_key', { key });
+
+/** 从悬浮条开始拖动它下方的投屏窗口；移动 / 结束复用 `moveWindowDrag` / `endWindowDrag`。 */
+export const beginFloatingDrag = (): Promise<void> => invoke('begin_floating_drag');
 
 // ── 应用列表与打开（app-list-launch）──
 

@@ -474,6 +474,7 @@ export const zh = {
   'session.timeSaveFailed': '会话已启动，但最近启动时间未保存（不影响本次连接）',
   'window.moveUnavailable': '没有可移动的投屏窗口（窗口可能正在打开、已最小化 / 最大化，或本次会话使用了 --no-window）',
   'window.moveUnsupported': '当前平台不支持拖动投屏窗口',
+  'keyBar.move': '移动窗口',
   'keyBar.volumeDown': '音量 −',
   'keyBar.volumeUp': '音量 +',
   'keyBar.power': '电源键',

@@ -498,6 +498,7 @@ export const en: Record<MessageKey, string> = {
   "window.moveUnavailable":
     "No mirror window to move (it may be opening, minimized, maximized, or this session uses --no-window)",
   "window.moveUnsupported": "Moving the mirror window is not supported on this platform",
+  "keyBar.move": "Move window",
   "keyBar.volumeDown": "Volume down",
   "keyBar.volumeUp": "Volume up",
   "keyBar.power": "Power",

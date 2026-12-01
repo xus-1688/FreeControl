@@ -103,6 +103,12 @@ pub fn watch_window(app: AppHandle, device_id: String, pid: u32, exit: Arc<Mutex
     }
 }
 
+/// 以调用方已经锁定的窗口开始拖动（悬浮按键条按前台窗口匹配目标）。
+#[cfg(windows)]
+pub(crate) fn begin_on(app: &AppHandle, device_id: &str, window: isize) -> Result<(), UserError> {
+    imp::begin_on(app, device_id, window)
+}
+
 /// 按 PID 找可见的投屏窗口句柄（以 `isize` 返回，供悬浮按键条复用窗口查找）。
 ///
 /// 只在 Windows 有实现；窗口可能是 SDL 类名，也可能是带标题的兜底窗口，判定与拖动一致。
@@ -196,17 +202,17 @@ fn remember(app: &AppHandle, device_id: &str, pos: (i32, i32)) {
         |cfg| {
             cfg.window_positions.insert(
                 device_id.to_string(),
-                config::SavedWindowPosition {
-                    x: pos.0,
-                    y: pos.1,
-                },
+                config::SavedWindowPosition { x: pos.0, y: pos.1 },
             );
             Ok::<(), String>(())
         },
         |e| e,
     );
     if let Err(e) = result {
-        logger::warn("session", format!("保存投屏窗口位置失败（{device_id}）：{e}"));
+        logger::warn(
+            "session",
+            format!("保存投屏窗口位置失败（{device_id}）：{e}"),
+        );
     }
 }
 
@@ -371,12 +377,34 @@ mod imp {
     ) -> Result<(), crate::ui_message::UserError> {
         use tauri::Manager;
         let state = app.state::<crate::AppState>();
-        let record = session::active_record(&state, device_id).ok_or_else(|| {
-            unavailable("该设备没有运行中的投屏窗口")
-        })?;
+        let record = session::active_record(&state, device_id)
+            .ok_or_else(|| unavailable("该设备没有运行中的投屏窗口"))?;
         let hwnd = find_window(record.pid).ok_or_else(|| {
             unavailable("尚未找到投屏窗口（可能正在打开，或本次会话使用了 --no-window）")
         })?;
+        start(app, device_id, hwnd)
+    }
+
+    /// 以调用方已经锁定的窗口开始拖动。
+    ///
+    /// 悬浮按键条按前台窗口匹配目标：同一设备可能开了多个投屏窗口，
+    /// 这里必须拖它下方的那个，而不是该设备"最近一个"会话的窗口。
+    pub(super) fn begin_on(
+        app: &AppHandle,
+        device_id: &str,
+        hwnd: isize,
+    ) -> Result<(), crate::ui_message::UserError> {
+        start(app, device_id, hwnd as HWND)
+    }
+
+    fn start(
+        app: &AppHandle,
+        device_id: &str,
+        hwnd: HWND,
+    ) -> Result<(), crate::ui_message::UserError> {
+        if !is_alive(hwnd) {
+            return Err(unavailable("投屏窗口已关闭"));
+        }
         if is_minimized_or_maximized(hwnd) {
             return Err(unavailable("投屏窗口已最小化或最大化，请先还原窗口"));
         }
@@ -400,9 +428,7 @@ mod imp {
         Ok(())
     }
 
-    pub(super) fn drag_step(
-        app: &AppHandle,
-    ) -> Result<bool, crate::ui_message::UserError> {
+    pub(super) fn drag_step(app: &AppHandle) -> Result<bool, crate::ui_message::UserError> {
         // 先判定是否该结束：窗口没了、或左键已松开。
         let finished = {
             let mut guard = ACTIVE.lock().unwrap();
