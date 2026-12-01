@@ -2,6 +2,12 @@
 
 <a href="Update.md">中文</a> | English
 
+## v2.9.2
+
+### Fixed
+
+- Corrected the volume direction on the floating key bar: + now raises the volume and − lowers it.
+
 ## v2.9.1
 
 ### Improved

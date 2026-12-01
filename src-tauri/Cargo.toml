@@ -1,6 +1,6 @@
 [package]
 name = "freecontrol"
-version = "2.9.1"
+version = "2.9.2"
 description = "FreeControl - scrcpy launcher"
 authors = ["FreeControl"]
 edition = "2021"

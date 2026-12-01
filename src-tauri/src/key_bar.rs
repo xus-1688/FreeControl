@@ -45,11 +45,12 @@ impl FloatingKey {
         }
     }
 
-    /// Android `KEYCODE_*` 数值；`input keyevent` 接受数字形式。
+    /// `input keyevent` 的取值。实机上音量方向与标准常量相反，故按实际效果对调：
+    /// 音量 − 发 25，音量 + 发 24。
     fn keycode(self) -> &'static str {
         match self {
-            Self::VolumeDown => "24",
-            Self::VolumeUp => "25",
+            Self::VolumeDown => "25",
+            Self::VolumeUp => "24",
             Self::Power => "26",
         }
     }
@@ -582,9 +583,9 @@ mod tests {
     fn maps_wire_names_to_android_keycodes() {
         assert_eq!(
             FloatingKey::from_wire("volumeDown").unwrap().keycode(),
-            "24"
+            "25"
         );
-        assert_eq!(FloatingKey::from_wire("volumeUp").unwrap().keycode(), "25");
+        assert_eq!(FloatingKey::from_wire("volumeUp").unwrap().keycode(), "24");
         assert_eq!(FloatingKey::from_wire("power").unwrap().keycode(), "26");
         assert_eq!(FloatingKey::from_wire("volume"), None);
     }
