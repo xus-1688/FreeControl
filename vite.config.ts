@@ -17,5 +17,13 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    // 两个页面共用一次构建：主界面 index.html，投屏悬浮按键条 keybar.html
+    // （由 `key_bar` 的独立小窗口加载）。路径相对项目根，与 Vite 的 root 一致。
+    rollupOptions: {
+      input: {
+        main: 'index.html',
+        keybar: 'keybar.html',
+      },
+    },
   },
 });

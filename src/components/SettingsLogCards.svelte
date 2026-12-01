@@ -221,13 +221,19 @@
    */
   function sessionMeta(s: SessionInfo, tr: Translate): string {
     const time = new Date(s.startedAt).toLocaleTimeString();
-    // 「未参与自动排列」的两种原因各用各的措辞（design D5）：平台不支持时说明后果。
+    // 「未参与自动排列」的三种原因各用各的措辞（design D5）：平台不支持时说明后果，
+    // 恢复记忆时给出实际坐标；用户自行指定位置沿用原措辞。
     const win = !s.arranged
-      ? tr(
-          s.arrangeSkip === 'platform'
-            ? 'settings.sessions.arrangePlatform'
-            : 'settings.sessions.arrangeUser',
-        )
+      ? s.arrangeSkip === 'remembered'
+        ? tr('settings.sessions.windowRemembered', {
+            x: s.windowX ?? '',
+            y: s.windowY ?? '',
+          })
+        : tr(
+            s.arrangeSkip === 'platform'
+              ? 'settings.sessions.arrangePlatform'
+              : 'settings.sessions.arrangeUser',
+          )
       : s.slotReused
         ? tr('settings.sessions.windowReused', { x: s.windowX ?? '', y: s.windowY ?? '' })
         : tr('settings.sessions.window', { x: s.windowX ?? '', y: s.windowY ?? '' });

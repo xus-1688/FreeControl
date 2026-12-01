@@ -77,6 +77,7 @@ import {
   bringMainWindowToFront as bringMainWindowToFrontCmd,
   checkAppUpdate,
   getTrayStatus,
+  getWindowDragStatus,
   getLocalControlStatus,
   setTrayIconStyle as setTrayIconStyleCmd,
   setTrayMenuLabels,
@@ -282,6 +283,18 @@ export async function initTray(): Promise<void> {
     console.error('读取托盘状态失败', e);
   }
   await syncTrayMenuLabels();
+}
+
+/** 是否支持拖动投屏窗口（后端按平台判定，目前只有 Windows 为 true）。 */
+export const windowDragReady = writable(false);
+
+/** 启动时读取一次拖动能力；设备卡的「移动窗口」入口以它为准。 */
+export async function initWindowDrag(): Promise<void> {
+  try {
+    windowDragReady.set(await getWindowDragStatus());
+  } catch (e) {
+    console.error('读取投屏窗口拖动能力失败', e);
+  }
 }
 
 export const localControlStatus = writable<LocalControlRuntimeStatus>({
@@ -1622,6 +1635,7 @@ export async function initApp(): Promise<void> {
   registerFlushOnClose().catch((e) => console.error('注册关窗保存钩子失败', e));
   // 托盘能力与原生菜单文案：与配置读取并行，不阻塞首屏。
   void initTray();
+  void initWindowDrag();
   void initLocalControl();
   // 托盘「退出」复用关闭流程的退出分支：落盘后再销毁窗口，不另立一套退出逻辑。
   void listen(EVENT_TRAY_QUIT, () => void quitApplication()).catch((e) =>

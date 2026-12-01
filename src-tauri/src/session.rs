@@ -22,6 +22,10 @@
 //! 2. 用户显式指定 `--window-x` / `--window-y` 时该会话不参与排列 —— 判断依据是**即将下发的参数
 //!    本身**（[`plan_arrangement`]），而不是另一处状态，避免「界面以为让位了、实际没让」；
 //! 3. 空间不足时复用槽位并提示可能重叠，**MUST NOT** 因此拒绝发起会话。
+//!
+//! 用户拖动过的窗口（设备卡的「移动窗口」或原生标题栏）会按设备记住位置（`window_drag`），
+//! 下次**第一个**窗口仍以 `--window-x` / `--window-y` 恢复到原处：位置表达方式不变，
+//! 只是取值来源从槽位换成上次停留点（[`with_remembered_position`]）。
 
 use crate::assets;
 use crate::config;
@@ -605,6 +609,8 @@ pub enum ArrangeSkipReason {
     User,
     /// 显示协议不允许应用指定窗口位置（如 Linux 的 Wayland 会话）
     Platform,
+    /// 恢复了该设备上次记住的窗口位置（同样不参与本次自动排列）
+    Remembered,
 }
 
 /// 一次会话的排列结果。
@@ -695,6 +701,44 @@ pub fn plan_arrangement(
         y: Some(frame_y + insets.top),
         reused,
     }
+}
+
+/// 用该设备上次记住的位置替换自动排列结果。
+///
+/// 只对参与排列的计划生效：用户显式指定位置（`User`）或显示协议不允许定位（`Platform`）时
+/// 保持原计划 —— 用户的选择永远优先于记忆。槽位仍然保留：窗口虽不按槽位摆放，但仍占着一格，
+/// 同设备的后续窗口不会排到它的格子上（[`occupied_slots`] 只看 `slot`）。
+pub fn with_remembered_position(plan: Arrangement, x: i32, y: i32) -> Arrangement {
+    if !plan.arranged {
+        return plan;
+    }
+    Arrangement {
+        arranged: false,
+        opt_out: Some(ArrangeSkipReason::Remembered),
+        slot: plan.slot,
+        x: Some(x),
+        y: Some(y),
+        reused: false,
+    }
+}
+
+/// 保存的位置是否落在某台显示器内（物理像素）。
+///
+/// 记下的点来自旧显示器布局：拔掉副屏、改分辨率或投屏到另一台机器后，原来的坐标可能已经
+/// 不落在任何显示器上。那种情况退回自动排列，否则窗口会开在看不见的地方。
+fn position_on_screen(app: &AppHandle, pos: config::SavedWindowPosition) -> bool {
+    let Ok(monitors) = app.available_monitors() else {
+        return false;
+    };
+    monitors.iter().any(|m| {
+        let origin = m.position();
+        let size = m.size();
+        let (x, y) = (pos.x as i64, pos.y as i64);
+        x >= origin.x as i64
+            && x < origin.x as i64 + size.width as i64
+            && y >= origin.y as i64
+            && y < origin.y as i64 + size.height as i64
+    })
 }
 
 /// 槽位复用时的用户提示（tasks 9.8：允许复用但要说清楚）。
@@ -861,6 +905,11 @@ pub fn active_records(state: &AppState, device_id: &str) -> Vec<SessionRecord> {
         .collect();
     list.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     list
+}
+
+/// 全部运行中的会话（悬浮按键条按 PID 匹配前台的投屏窗口）。
+pub(crate) fn running_records(state: &AppState) -> Vec<SessionRecord> {
+    records(state).into_iter().filter(|r| r.running()).collect()
 }
 
 /// 仍在运行的会话所对应的设备 id 集合（`device::merge_statuses` 的「会话层」输入）。
@@ -1474,6 +1523,24 @@ pub(crate) fn start_session(
     } else {
         Arrangement::opt_out(ArrangeSkipReason::Platform)
     };
+    // 记住的位置只用于该设备的**第一个**窗口：应用列表的「新窗口打开」仍按槽位排开，
+    // 否则同设备的每个新窗口都会叠回同一个记忆点。用户显式指定位置 / Wayland 下
+    // `plan.arranged` 已为 false，记忆自然让位。
+    let remembered = if existing.is_none() {
+        state
+            .config
+            .lock()
+            .unwrap()
+            .window_positions
+            .get(&device.id)
+            .copied()
+    } else {
+        None
+    };
+    let plan = match remembered.filter(|p| position_on_screen(app, *p)) {
+        Some(pos) => with_remembered_position(plan, pos.x, pos.y),
+        None => plan,
+    };
 
     let bin = dir.join(scrcpy::SCRCPY_BIN);
     let full = session_argv(&connection_id, &args, &plan);
@@ -1512,6 +1579,7 @@ pub(crate) fn start_session(
             Some(ArrangeSkipReason::Platform) => {
                 "当前显示协议不允许应用指定窗口位置，窗口位置由系统决定"
             }
+            Some(ArrangeSkipReason::Remembered) => "已恢复上次的窗口位置，未参与自动排列",
             Some(ArrangeSkipReason::User) | None => "该设备已指定 --window-x / --window-y",
         };
         record.push_log(format!("[窗口排列] {why}，未参与自动排列"));
@@ -1524,11 +1592,17 @@ pub(crate) fn start_session(
     }
 
     let started_at = record.started_at;
+    let watch_exit = Arc::clone(&record.exit);
     {
         let mut map = state.sessions.lock().unwrap();
         prune_ended(&mut map);
         let id = record.id.clone();
         map.insert(id, record);
+    }
+    // 后台记住用户直接拖动原生标题栏产生的位移（Windows；其它平台是空操作）。
+    // 无窗口会话没有可观察的窗口，跳过以免白起一个线程。
+    if !has_flag(&flat_tokens(&args), "--no-window") {
+        crate::window_drag::watch_window(app.clone(), device.id.clone(), pid, watch_exit);
     }
     // 会话锁已释放，再写配置：写盘失败只产生一条独立警告，绝不把已启动的会话报成失败。
     let time_warning = time_save_warning(
@@ -2060,6 +2134,42 @@ mod tests {
             assert_eq!(plan.x, None);
             assert_eq!(plan.y, None);
         }
+    }
+
+    #[test]
+    fn remembered_position_replaces_auto_arrangement_but_keeps_the_slot() {
+        let plan = plan_arrangement(&set(&[]), &area(), &[], FrameInsets::default(), None);
+        assert!(plan.arranged);
+        let restored = with_remembered_position(plan, 300, 200);
+
+        assert!(!restored.arranged);
+        assert_eq!(restored.opt_out, Some(ArrangeSkipReason::Remembered));
+        // 槽位仍被占住：同设备的第二个窗口不会排到这一格上。
+        assert_eq!(restored.slot, plan.slot);
+        assert_eq!((restored.x, restored.y), (Some(300), Some(200)));
+        assert!(!restored.reused);
+
+        // 位置仍以 scrcpy 自己的参数表达（不接管窗口句柄）。
+        let argv = session_argv("mi10:5555", &[], &restored);
+        assert!(argv.contains(&"--window-x=300".to_string()));
+        assert!(argv.contains(&"--window-y=200".to_string()));
+    }
+
+    #[test]
+    fn remembered_position_never_overrides_an_explicit_choice() {
+        // 用户显式指定的位置优先于记忆。
+        let opted = plan_arrangement(
+            &set(&[]),
+            &area(),
+            &["--window-x=100".to_string()],
+            FrameInsets::default(),
+            None,
+        );
+        assert_eq!(with_remembered_position(opted, 300, 200), opted);
+
+        // Wayland 等不可定位的协议同样优先：记忆只对能自行摆放的窗口生效。
+        let platform = Arrangement::opt_out(ArrangeSkipReason::Platform);
+        assert_eq!(with_remembered_position(platform, 300, 200), platform);
     }
 
     #[test]

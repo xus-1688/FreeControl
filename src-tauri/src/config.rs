@@ -709,6 +709,18 @@ pub struct WindowGeometry {
     pub y: i32,
 }
 
+/// 一台设备的投屏窗口上次停留的位置（内容区左上角的屏幕坐标，物理像素）。
+///
+/// 与 scrcpy 的 `--window-x` / `--window-y` 同口径：它们定位的正是内容区，而不是带边框的
+/// 窗口外框（见 `session::plan_arrangement` 向内缩装饰的处理）。设备卡上的「移动窗口」
+/// 与后台对原生标题栏拖动的观察都会更新它，下次连接时用它恢复原处。
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedWindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 /// 应用配置根对象。
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -757,6 +769,12 @@ pub struct AppConfig {
     /// 主窗口上次退出时的普通几何。缺字段时按「无保存几何」处理，首次启动仍用默认尺寸。
     #[serde(default)]
     pub window: Option<WindowGeometry>,
+    /// 每台设备的投屏窗口上次停留的位置（设备 id → 内容区左上角坐标）。
+    ///
+    /// 后端拥有并维护：前端保存配置时不参与合并（见 `merge_frontend_config`）。
+    /// 设备被删除时一并清除（[`AppConfig::remove_device`]）。
+    #[serde(default)]
+    pub window_positions: HashMap<String, SavedWindowPosition>,
 }
 
 /// 兜底默认值与 [`AppConfig::fresh`] 保持一致：`main.rs` 在配置真的读不出来时
@@ -784,6 +802,7 @@ impl AppConfig {
             tray: TrayPrefs::default(),
             external_control: ExternalControl::default(),
             window: None,
+            window_positions: HashMap::new(),
         }
     }
 
@@ -845,6 +864,7 @@ impl AppConfig {
         self.devices.retain(|d| d.id != id);
         self.overrides.remove(id);
         self.device_list.manual_order.retain(|x| x != id);
+        self.window_positions.remove(id);
         self.devices.len() != before
     }
 
@@ -2034,11 +2054,25 @@ mod tests {
         let a = cfg.upsert_device(usb("", "A", "S1")).unwrap();
         let b = cfg.upsert_device(usb("", "B", "S2")).unwrap();
         cfg.devices[0].last_session_started_at = Some(5);
+        cfg.window_positions.insert(
+            a.clone(),
+            SavedWindowPosition { x: 100, y: 200 },
+        );
+        cfg.window_positions.insert(
+            b.clone(),
+            SavedWindowPosition { x: 300, y: 400 },
+        );
 
         assert!(cfg.remove_device(&a));
         assert_eq!(cfg.device_list.manual_order, vec![b.clone()]);
         assert_eq!(cfg.devices.len(), 1);
         assert_eq!(cfg.devices[0].id, b);
+        // 记住的窗口位置跟着设备一起清掉，另一台设备的不受影响。
+        assert!(!cfg.window_positions.contains_key(&a));
+        assert_eq!(
+            cfg.window_positions.get(&b),
+            Some(&SavedWindowPosition { x: 300, y: 400 })
+        );
     }
 
     #[test]
@@ -2267,6 +2301,10 @@ mod tests {
             x: 120,
             y: 80,
         });
+        latest.window_positions.insert(
+            "dev-1".to_string(),
+            SavedWindowPosition { x: 10, y: 20 },
+        );
 
         // 旧前端快照：设备数组为空、时间与排序都是旧的，还带一条已删设备的覆盖。
         let mut incoming = AppConfig::fresh();
@@ -2288,6 +2326,10 @@ mod tests {
             x: 0,
             y: 0,
         });
+        incoming.window_positions.insert(
+            "dev-1".to_string(),
+            SavedWindowPosition { x: 0, y: 0 },
+        );
         incoming.tray.icon_style = TRAY_ICON_BLACK.to_string();
         incoming.tray.close_to_tray = true;
         incoming.external_control.fuyu_enabled = true;
@@ -2309,6 +2351,11 @@ mod tests {
         assert_eq!(
             merged.window, latest.window,
             "窗口几何归后端所有，前端保存不得覆盖"
+        );
+        assert_eq!(
+            merged.window_positions.get("dev-1"),
+            Some(&SavedWindowPosition { x: 10, y: 20 }),
+            "投屏窗口位置归后端所有，前端保存不得覆盖"
         );
         assert!(merged.overrides.is_empty(), "已删设备的覆盖不得复活");
         assert_eq!(

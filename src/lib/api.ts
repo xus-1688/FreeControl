@@ -149,6 +149,33 @@ export const getSessionLog = (sessionId: string): Promise<string> =>
 export const clearSessionLog = (sessionId: string): Promise<void> =>
   invoke('clear_session_log', { sessionId });
 
+// ── 投屏窗口拖动与位置记忆（`window_drag`）──
+//
+// scrcpy 的窗口不是本应用的窗口，后端按 PID 找到它并用 Win32 移动；前端只负责
+// 「按住时逐帧请求移动、松手时结束」。是否可用由后端在启动时给出（只有 Windows 为 true）。
+
+/** 当前平台是否支持拖动投屏窗口（启动时取一次，设备卡据此显示「移动窗口」）。 */
+export const getWindowDragStatus = (): Promise<boolean> =>
+  invoke('get_window_drag_status');
+/** 开始拖动该设备最近一个运行中会话的投屏窗口。 */
+export const beginWindowDrag = (deviceId: string): Promise<void> =>
+  invoke('begin_window_drag', { deviceId });
+/** 按光标位移移动窗口；返回拖动是否仍在进行（false = 左键已松开，后端已保存）。 */
+export const moveWindowDrag = (): Promise<boolean> => invoke('move_window_drag');
+/** 结束拖动并保存最终位置（幂等）。 */
+export const endWindowDrag = (): Promise<void> => invoke('end_window_drag');
+
+// ── 投屏悬浮按键条（`key_bar`）──
+//
+// 悬浮条是独立的小窗口（keybar.html），三个按钮把音量 / 电源键发给当前前台的投屏设备。
+// 目标由后端按前台窗口与会话记录匹配，前端不需要传设备标识。
+
+export type FloatingKey = 'volumeDown' | 'volumeUp' | 'power';
+
+/** 向当前前台的投屏设备发送一个 Android 按键。 */
+export const pressFloatingKey = (key: FloatingKey): Promise<void> =>
+  invoke('press_floating_key', { key });
+
 // ── 应用列表与打开（app-list-launch）──
 
 /** 读取设备上的可启动应用；首次可能较慢。 */

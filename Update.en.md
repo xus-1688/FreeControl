@@ -2,6 +2,13 @@
 
 <a href="Update.md">中文</a> | English
 
+## v2.8.0
+
+### New
+
+- Connected device cards now have a Move Window button: hold the left mouse button and drag to move that device's mirror window in real time; releasing remembers the position, and the next connection opens it in the same place.
+- Dragging a mirror window by its native title bar is remembered as well. If the saved point is still on a connected display, the device's next window opens there, and the session list in Settings marks it as restored.
+
 ## v2.7.0
 
 ### New

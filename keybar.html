@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 悬浮按键条是透明置顶小窗口：不写任何底色，加载前后都保持透明，
+         否则透明窗口会先闪一块白/深色矩形。 -->
+    <title>FreeControl</title>
+    <style>
+      html,
+      body {
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="keybar"></div>
+    <script type="module" src="/src/keybar.ts"></script>
+  </body>
+</html>

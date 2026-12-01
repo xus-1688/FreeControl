@@ -11,6 +11,7 @@ mod device;
 mod download;
 mod fonts;
 mod instance;
+mod key_bar;
 mod links;
 mod local_control;
 mod logger;
@@ -20,6 +21,7 @@ mod shell;
 mod tray;
 mod ui_message;
 mod webview_env;
+mod window_drag;
 mod window_icon;
 mod window_state;
 mod wireless;
@@ -251,21 +253,31 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         // 关窗后前端还要先落盘再销毁窗口，这段期间窗口仍然存在；若此时再次启动，
         // 单例回调不能把即将退出的窗口拉回前台。
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { .. } => {
-                // 关窗时同步取一次：前端随后会 `destroy`，此后窗口句柄不再可读。
-                // 是否真退出由前端按关闭偏好决定，这里不置退出中 —— 收进托盘不是退出。
-                window_state::track(window);
+        .on_window_event(|window, event| {
+            // 悬浮按键条是辅助窗口：它跟随投屏窗口频繁移动，几何不能写进主窗口的记忆。
+            if window.label() != "main" {
+                return;
             }
-            // 只记普通状态下的几何；延迟到状态稳定再判定，避开最大化过渡的第一帧
-            // （见 `window_state::schedule_track`）。
-            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
-                window_state::schedule_track(window)
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    // 关窗时同步取一次：前端随后会 `destroy`，此后窗口句柄不再可读。
+                    // 是否真退出由前端按关闭偏好决定，这里不置退出中 —— 收进托盘不是退出。
+                    window_state::track(window);
+                }
+                // 只记普通状态下的几何；延迟到状态稳定再判定，避开最大化过渡的第一帧
+                // （见 `window_state::schedule_track`）。
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                    window_state::schedule_track(window)
+                }
+                _ => {}
             }
-            _ => {}
         })
         // 兜底之一：页面加载完成后仍未显示窗口（锚点选择见 `spawn_reveal_fallback`）。
         .on_page_load(|webview, payload| {
+            // 只有主窗口参与启动兜底；按键条窗口也走页面加载事件，不能触发主窗口的显示逻辑。
+            if webview.label() != "main" {
+                return;
+            }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 spawn_reveal_fallback(
                     webview.app_handle().clone(),
@@ -372,6 +384,11 @@ fn main() {
                 FALLBACK_REVEAL_AFTER_START,
                 "启动后仍未显示窗口",
             );
+            // 投屏窗口下方的悬浮按键条（Windows）：创建隐藏窗口并启动跟随线程。
+            // 辅助功能，建不出来只记日志，不影响启动。
+            if let Err(e) = key_bar::start(&handle) {
+                logger::warn("keybar", e);
+            }
             // 设备状态订阅线程（tasks 6.3）：必须在 `manage` 之后启动 —— 它要读状态。
             device::spawn_status_subscriber(handle);
             Ok(())
@@ -409,6 +426,11 @@ fn main() {
             session::list_sessions,
             session::get_session_log,
             session::clear_session_log,
+            window_drag::get_window_drag_status,
+            window_drag::begin_window_drag,
+            window_drag::move_window_drag,
+            window_drag::end_window_drag,
+            key_bar::press_floating_key,
             download::get_proxy_list,
             download::add_proxy_address,
             download::remove_proxy_address,

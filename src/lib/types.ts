@@ -179,10 +179,11 @@ export interface SessionInfo {
   arranged: boolean;
   /**
    * 未参与自动排列的原因（design D5）：`user` = 用户显式指定了位置；
-   * `platform` = 显示协议不允许应用定位窗口（如 Wayland 会话），窗口位置由系统决定。
-   * 参与排列时为 null —— 两种原因的提示文案完全不同，前端据此分支。
+   * `platform` = 显示协议不允许应用定位窗口（如 Wayland 会话），窗口位置由系统决定；
+   * `remembered` = 恢复了该设备上次记住的位置（窗口位置见 `windowX` / `windowY`）。
+   * 参与排列时为 null —— 三种原因的提示文案不同，前端据此分支。
    */
-  arrangeSkip: 'user' | 'platform' | null;
+  arrangeSkip: 'user' | 'platform' | 'remembered' | null;
   slot: number | null;
   windowX: number | null;
   windowY: number | null;

@@ -2284,6 +2284,16 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   opacity: 0.35;
   cursor: default;
 }
+/* 「移动窗口」：按住后由后端按系统光标移动投屏窗口。抓取光标提示可拖，
+   touch-action 关掉触屏滚动，避免浏览器把指针手势当成滚动而中途取消。 */
+.dev-move {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.dev-move.active {
+  cursor: grabbing;
+}
 .dev-card.dragging {
   opacity: 0.6;
 }

@@ -222,6 +222,7 @@ export const en: Record<MessageKey, string> = {
   'settings.sessions.arrangeUser': 'Not auto-arranged (window position was set explicitly)',
   'settings.sessions.window': 'Window ({x}, {y})',
   'settings.sessions.windowReused': 'Window ({x}, {y}) · position reused due to limited space',
+  'settings.sessions.windowRemembered': 'Window ({x}, {y}) · restored from last time',
   "param.source.title": "Source",
   "param.source.subtitle": "Mirror the main display, a virtual display, Flex Display, or the camera.",
   "param.source.origin.title": "Video source",
@@ -490,9 +491,19 @@ export const en: Record<MessageKey, string> = {
   "device.issue.connectFailed": "Connection failed",
   "device.issue.disconnectFailed": "Disconnect failed",
   "device.issue.deleteFailed": "Delete failed",
+  "device.issue.moveFailed": "Move failed",
   "device.issue.notice": "Device notice",
   "session.timeSaveFailed":
     "The session started, but the last-started time was not saved (the connection is unaffected)",
+  "window.moveUnavailable":
+    "No mirror window to move (it may be opening, minimized, maximized, or this session uses --no-window)",
+  "window.moveUnsupported": "Moving the mirror window is not supported on this platform",
+  "keyBar.volumeDown": "Volume down",
+  "keyBar.volumeUp": "Volume up",
+  "keyBar.power": "Power",
+  "keyBar.noTarget": "No mirror window is in the foreground; click the mirror window first",
+  "keyBar.sendFailed": "Could not send the key",
+  "keyBar.unsupported": "The floating key bar is not supported on this platform",
   "device.empty":
     "No devices yet. Add your first device with a USB serial or a Wi-Fi IP:port.",
   "device.aliasAria": "Device alias",
@@ -543,6 +554,9 @@ export const en: Record<MessageKey, string> = {
   "appList.feedback.current": "Opened {name} in the current window",
   "appList.feedback.started": "Started mirroring and opened {name}",
   "appList.feedback.newWindow": "Opened {name} in a new window",
+  "device.moveWindow": "Move window",
+  "device.moveWindowTip":
+    "Hold the left mouse button and drag to move this device's mirror window; release to remember the position for the next connection",
   "device.log": "Log",
   "device.logTip": "View this session's output on the Settings page (for troubleshooting)",
   "device.params": "Parameters",

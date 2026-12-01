@@ -1,6 +1,6 @@
 [package]
 name = "freecontrol"
-version = "2.7.0"
+version = "2.8.0"
 description = "FreeControl - scrcpy launcher"
 authors = ["FreeControl"]
 edition = "2021"
@@ -68,6 +68,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_LibraryLoader",
     # 更新重启时等旧进程结束：`OpenProcess` / `WaitForSingleObject` / `CloseHandle`。
     "Win32_System_Threading",
+    # 拖动投屏窗口（`window_drag`）：`ClientToScreen`（内容区原点）在 Gdi 命名空间；
+    # 拖动结束的自动判定要读左键状态（`GetAsyncKeyState` / `VK_LBUTTON`）。
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 # 非 Windows 平台的两件小事，故按目标平台门控 —— 与上面 `windows-sys`、下面 `libc` 的写法一致：
