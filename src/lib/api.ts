@@ -158,6 +158,9 @@ export const clearSessionLog = (sessionId: string): Promise<void> =>
 export const moveWindowDrag = (): Promise<boolean> => invoke('move_window_drag');
 /** 结束拖动并保存最终位置（幂等）。 */
 export const endWindowDrag = (): Promise<void> => invoke('end_window_drag');
+/** 把某台设备正在运行的投屏窗口切到前台（托盘「快速打开设备」）。 */
+export const focusMirrorWindow = (deviceId: string): Promise<void> =>
+  invoke('focus_window', { deviceId });
 
 // ── 投屏悬浮按键条（`key_bar`）──
 //
@@ -274,9 +277,23 @@ export const getTrayStatus = (): Promise<boolean> => invoke('get_tray_status');
 /** 切换托盘图标样式；只传取值，图标资产由后端按取值选择。 */
 export const setTrayIconStyle = (style: string): Promise<void> =>
   invoke('set_tray_icon_style', { style });
-/** 托盘菜单文案随界面语言更新（原生菜单不能读前端字典，故由前端按当前语言下发）。 */
-export const setTrayMenuLabels = (show: string, quit: string): Promise<void> =>
-  invoke('set_tray_menu_labels', { show, quit });
+/** 托盘「快速打开设备」里的一项：文案与可用性由前端按当前状态算好。 */
+export interface TrayDeviceItem {
+  id: string;
+  label: string;
+  enabled: boolean;
+}
+
+/**
+ * 整份托盘菜单由前端下发（原生菜单不能读前端字典）：文案随界面语言更新，
+ * 设备条目随设备列表与在线状态更新；设备为空时后端退回「显示 / 退出」两项。
+ */
+export const setTrayMenu = (
+  show: string,
+  quickOpen: string,
+  quit: string,
+  devices: TrayDeviceItem[],
+): Promise<void> => invoke('set_tray_menu', { show, quickOpen, quit, devices });
 /** 记录「主窗口已被用户主动收进托盘」，供启动兜底、再次启动与自动前台化判断。 */
 export const setTrayHidden = (hidden: boolean): Promise<void> =>
   invoke('set_tray_hidden', { hidden });
@@ -284,6 +301,8 @@ export const setTrayHidden = (hidden: boolean): Promise<void> =>
 export const markAppExiting = (): Promise<void> => invoke('mark_app_exiting');
 /** 托盘「退出」请求（后端发出，前端复用同一次落盘与退出分支）。 */
 export const EVENT_TRAY_QUIT = 'tray-quit-requested';
+/** 托盘「快速打开设备」点击（负载为设备 id；前端决定连接还是切窗口）。 */
+export const EVENT_TRAY_OPEN_DEVICE = 'tray-open-device';
 
 export const EVENT_LOCAL_CONTROL_STATUS = 'local-control-status';
 export const getLocalControlStatus = (): Promise<LocalControlRuntimeStatus> =>

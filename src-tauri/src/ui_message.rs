@@ -107,6 +107,10 @@ pub mod codes {
     #[allow(dead_code)]
     pub const WINDOW_MOVE_UNAVAILABLE: &str = "window.moveUnavailable";
 
+    // 投屏窗口聚焦（`window_drag`）：托盘快速打开时没有可切换的窗口。
+    #[allow(dead_code)]
+    pub const WINDOW_FOCUS_UNAVAILABLE: &str = "window.focusUnavailable";
+
     // 投屏悬浮按键条（`key_bar`）：没有前台投屏 / 发送失败 / 平台不支持。
     // 同样按平台分用，未引用的常量不告警。
     #[allow(dead_code)]

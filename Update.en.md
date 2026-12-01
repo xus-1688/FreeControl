@@ -2,6 +2,12 @@
 
 <a href="Update.md">中文</a> | English
 
+## v2.9.3
+
+### New
+
+- The tray menu now has Quick open device: it lists every device with its current status. Click a connected device to switch to its mirror window, or an online device that is not connected to start connecting right away; offline and checking devices appear disabled. If connecting fails, the main window comes back to the front so you can see why.
+
 ## v2.9.2
 
 ### Fixed

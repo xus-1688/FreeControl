@@ -60,6 +60,22 @@ pub fn end_window_drag(app: AppHandle) -> Result<(), UserError> {
     }
 }
 
+/// 把某台设备正在运行的投屏窗口切到前台（托盘「快速打开设备」）。
+#[tauri::command]
+pub fn focus_window(app: AppHandle, device_id: String) -> Result<(), UserError> {
+    #[cfg(windows)]
+    {
+        imp::focus(&app, &device_id)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (&app, &device_id);
+        Err(UserError::new(
+            crate::ui_message::codes::WINDOW_FOCUS_UNAVAILABLE,
+        ))
+    }
+}
+
 /// 后台观察一个会话的投屏窗口，用户拖原生标题栏后把位置写进配置。
 ///
 /// `exit` 是会话记录的退出标记（`Some` 后停止观察）；`--no-window` 会话由调用方跳过。
@@ -192,15 +208,17 @@ fn remember(app: &AppHandle, device_id: &str, pos: (i32, i32)) {
 mod imp {
     use super::{remember, Tracker, TRACK_TICK};
     use crate::logger;
+    use crate::session;
     use std::sync::{Arc, Mutex};
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, GetWindowTextLengthW,
-        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetWindowPos,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        BringWindowToTop, EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect,
+        GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOSIZE,
+        SWP_NOZORDER, SW_RESTORE,
     };
 
     /// SDL 在 Windows 上的窗口类名 —— scrcpy 的投屏窗口就是它。
@@ -221,6 +239,11 @@ mod imp {
 
     fn unavailable(detail: impl Into<String>) -> crate::ui_message::UserError {
         crate::ui_message::UserError::new(crate::ui_message::codes::WINDOW_MOVE_UNAVAILABLE)
+            .with_detail(detail)
+    }
+
+    fn focus_unavailable(detail: impl Into<String>) -> crate::ui_message::UserError {
+        crate::ui_message::UserError::new(crate::ui_message::codes::WINDOW_FOCUS_UNAVAILABLE)
             .with_detail(detail)
     }
 
@@ -352,6 +375,30 @@ mod imp {
         hwnd: isize,
     ) -> Result<(), crate::ui_message::UserError> {
         start(app, device_id, hwnd as HWND)
+    }
+
+    /// 把设备最近一次运行中的投屏窗口切到前台；最小化时先还原。
+    pub(super) fn focus(
+        app: &AppHandle,
+        device_id: &str,
+    ) -> Result<(), crate::ui_message::UserError> {
+        use tauri::Manager;
+        let state = app.state::<crate::AppState>();
+        let record = session::active_record(&state, device_id)
+            .ok_or_else(|| focus_unavailable("该设备没有运行中的投屏窗口"))?;
+        let hwnd = find_window(record.pid).ok_or_else(|| {
+            focus_unavailable("尚未找到投屏窗口（可能正在打开，或本次会话使用了 --no-window）")
+        })?;
+        // SAFETY: hwnd 来自 find_window，调用前已确认属于该会话；这几个 Win32 调用只改变
+        // 窗口的显示与前台状态，不接管窗口所有权。
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        Ok(())
     }
 
     fn start(

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
@@ -20,9 +20,21 @@ use crate::logger;
 
 /// 托盘「退出」事件：前端复用关闭窗口的同一次落盘与退出分支。
 pub const EVENT_TRAY_QUIT: &str = "tray-quit-requested";
+/// 托盘「快速打开设备」事件：负载是设备 id，由前端按设备状态决定连接还是切窗口。
+pub const EVENT_TRAY_OPEN_DEVICE: &str = "tray-open-device";
 
 const MENU_SHOW: &str = "show";
 const MENU_QUIT: &str = "quit";
+/// 设备菜单项的 id 前缀；后面直接拼设备 id。
+const MENU_DEVICE_PREFIX: &str = "device:";
+
+/// 前端下发的设备菜单项：文案、可用性都由前端按当前状态算好。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TrayDeviceItem {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+}
 
 /// 托盘图标 id：退出时凭它把资源表里的句柄取出来，确保图标真正删除。
 const TRAY_ID: &str = "main";
@@ -117,8 +129,8 @@ pub fn create(app: &AppHandle, prefs: &config::TrayPrefs, language: &str) -> Res
         return Ok(());
     }
     let icon = icon_for(&prefs.icon_style, primary_scale(app))?;
-    let (show, quit) = default_labels(language);
-    let menu = build_menu(app, &show, &quit)?;
+    let (show, quick_open, quit) = default_labels(language);
+    let menu = build_menu(app, &show, &quick_open, &quit, &[])?;
     let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("FreeControl")
@@ -175,35 +187,86 @@ pub fn set_icon_style(state: &TrayState, style: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 随界面语言更新原生菜单文案。前端字典是文案的唯一来源，原生菜单只接收结果。
-pub fn set_menu_labels(state: &TrayState, show: &str, quit: &str) -> Result<(), String> {
+/// 更新整份原生菜单：文案与设备条目都由前端按当前状态算好。
+///
+/// 设备为空时退回「显示 / 退出」两项，与旧版菜单一致。
+pub fn set_menu(
+    state: &TrayState,
+    show: &str,
+    quick_open: &str,
+    quit: &str,
+    devices: &[TrayDeviceItem],
+) -> Result<(), String> {
     let show = show.trim();
+    let quick_open = quick_open.trim();
     let quit = quit.trim();
-    if show.is_empty() || quit.is_empty() {
+    if show.is_empty() || quick_open.is_empty() || quit.is_empty() {
         return Err("托盘菜单文案不能为空".to_string());
     }
     let Some(icon) = state.icon.lock().unwrap().as_ref().cloned() else {
         // 非 Windows / 创建失败：前端仍会照常下发，这里安静跳过。
         return Ok(());
     };
-    let menu = build_menu(icon.app_handle(), show, quit)?;
+    let menu = build_menu(icon.app_handle(), show, quick_open, quit, devices)?;
     icon.set_menu(Some(menu))
         .map_err(|e| format!("更新托盘菜单失败：{e}"))
 }
 
-fn build_menu(app: &AppHandle, show: &str, quit: &str) -> Result<Menu<Wry>, String> {
+fn build_menu(
+    app: &AppHandle,
+    show: &str,
+    quick_open: &str,
+    quit: &str,
+    devices: &[TrayDeviceItem],
+) -> Result<Menu<Wry>, String> {
     let show_item =
         MenuItem::with_id(app, MENU_SHOW, show, true, None::<&str>).map_err(|e| e.to_string())?;
     let quit_item =
         MenuItem::with_id(app, MENU_QUIT, quit, true, None::<&str>).map_err(|e| e.to_string())?;
-    Menu::with_items(app, &[&show_item, &quit_item]).map_err(|e| e.to_string())
+
+    let devices: Vec<&TrayDeviceItem> = devices
+        .iter()
+        .filter(|device| !device.id.trim().is_empty() && !device.label.trim().is_empty())
+        .collect();
+    if devices.is_empty() {
+        return Menu::with_items(app, &[&show_item, &quit_item]).map_err(|e| e.to_string());
+    }
+
+    let mut entries = Vec::with_capacity(devices.len());
+    for device in devices {
+        // Windows 原生菜单把单个 `&` 当作快捷键前缀；设备别名里可能出现 `&`。
+        let label = device.label.replace('&', "&&");
+        let id = format!("{MENU_DEVICE_PREFIX}{}", device.id);
+        entries.push(
+            MenuItem::with_id(app, id, label, device.enabled, None::<&str>)
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    let entry_refs: Vec<&dyn IsMenuItem<Wry>> = entries
+        .iter()
+        .map(|entry| entry as &dyn IsMenuItem<Wry>)
+        .collect();
+    let quick_menu = Submenu::with_items(app, quick_open, true, &entry_refs)
+        .map_err(|e| e.to_string())?;
+    let before = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let after = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let items: [&dyn IsMenuItem<Wry>; 5] = [&show_item, &before, &quick_menu, &after, &quit_item];
+    Menu::with_items(app, &items).map_err(|e| e.to_string())
 }
 
-fn default_labels(language: &str) -> (String, String) {
+fn default_labels(language: &str) -> (String, String, String) {
     if language == config::LANGUAGE_EN {
-        ("Show FreeControl".to_string(), "Quit".to_string())
+        (
+            "Show FreeControl".to_string(),
+            "Quick open device".to_string(),
+            "Quit".to_string(),
+        )
     } else {
-        ("显示主界面".to_string(), "退出".to_string())
+        (
+            "显示主界面".to_string(),
+            "快速打开设备".to_string(),
+            "退出".to_string(),
+        )
     }
 }
 
@@ -220,6 +283,12 @@ fn known_style(style: &str) -> &str {
 }
 
 fn handle_menu(app: &AppHandle, id: &str) {
+    if let Some(device_id) = device_id_from_menu(id) {
+        if let Err(e) = app.emit(EVENT_TRAY_OPEN_DEVICE, device_id.to_string()) {
+            logger::warn("tray", format!("托盘快速打开事件发送失败：{e}"));
+        }
+        return;
+    }
     match id {
         MENU_SHOW => {
             if let Err(e) = crate::present_main_window(app, "托盘图标") {
@@ -229,6 +298,12 @@ fn handle_menu(app: &AppHandle, id: &str) {
         MENU_QUIT => request_quit(app),
         other => logger::warn("tray", format!("未知托盘菜单项 {other:?}")),
     }
+}
+
+/// 从菜单 id 里取出设备 id；不是设备项（或设备 id 为空）时返回 `None`。
+fn device_id_from_menu(id: &str) -> Option<&str> {
+    id.strip_prefix(MENU_DEVICE_PREFIX)
+        .filter(|device_id| !device_id.is_empty())
 }
 
 fn handle_tray_event(tray: &TrayIcon<Wry>, event: TrayIconEvent) {
@@ -311,12 +386,14 @@ pub fn set_tray_icon_style(state: State<'_, TrayState>, style: String) -> Result
 }
 
 #[tauri::command]
-pub fn set_tray_menu_labels(
+pub fn set_tray_menu(
     state: State<'_, TrayState>,
     show: String,
+    quick_open: String,
     quit: String,
+    devices: Vec<TrayDeviceItem>,
 ) -> Result<(), String> {
-    set_menu_labels(&state, &show, &quit)
+    set_menu(&state, &show, &quick_open, &quit, &devices)
 }
 
 /// 前端在 `hide()` 成功后调用；`false` 只在隐藏失败回退时使用。
@@ -455,6 +532,16 @@ mod tests {
             }
         }
         assert!(checked, "彩色托盘图标里没有不透明像素");
+    }
+
+    /// 设备菜单 id 必须能原样取回设备 id，且不能把普通菜单项误判成设备项。
+    #[test]
+    fn device_menu_ids_round_trip() {
+        assert_eq!(device_id_from_menu("device:abc-123"), Some("abc-123"));
+        assert_eq!(device_id_from_menu("device:"), None);
+        assert_eq!(device_id_from_menu("show"), None);
+        assert_eq!(device_id_from_menu("quit"), None);
+        assert_eq!(device_id_from_menu("devices:abc"), None);
     }
 
     #[test]

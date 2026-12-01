@@ -88,7 +88,9 @@ export const en: Record<MessageKey, string> = {
   'window.restore': 'Restore down',
   'window.close': 'Close',
   'tray.menu.show': 'Show FreeControl',
+  'tray.menu.quickOpen': 'Quick open device',
   'tray.menu.quit': 'Quit',
+  'tray.deviceItem': '{alias} ({status})',
   'settings.subtitle':
     'Manage the app’s appearance, updates, external control and logs: theme, fonts, interface scale, automatic update checks, session output and log retention. Changes apply immediately and are saved automatically.',
   'settings.appearance.title': 'Appearance',
@@ -496,6 +498,8 @@ export const en: Record<MessageKey, string> = {
     "The session started, but the last-started time was not saved (the connection is unaffected)",
   "window.moveUnavailable":
     "No mirror window to move (it may be opening, minimized, maximized, or this session uses --no-window)",
+  "window.focusUnavailable":
+    "No mirror window to switch to (it may be opening, or this session uses --no-window)",
   "keyBar.move": "Move window",
   "keyBar.volumeDown": "Volume down",
   "keyBar.volumeUp": "Volume up",

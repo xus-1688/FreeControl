@@ -1,6 +1,6 @@
 {
   "name": "freecontrol",
-  "version": "2.9.2",
+  "version": "2.9.3",
   "description": "FreeControl - scrcpy launcher (Windows)",
   "type": "module",
   "scripts": {

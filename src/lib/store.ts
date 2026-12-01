@@ -79,14 +79,17 @@ import {
   getTrayStatus,
   getLocalControlStatus,
   setTrayIconStyle as setTrayIconStyleCmd,
-  setTrayMenuLabels,
+  setTrayMenu,
   setTrayHidden,
   markAppExiting,
+  focusMirrorWindow,
   EVENT_DEVICE_STATUS,
   EVENT_LOCAL_CONTROL_STATUS,
   EVENT_SESSION_CHANGED,
+  EVENT_TRAY_OPEN_DEVICE,
   EVENT_TRAY_QUIT,
 } from './api';
+import type { TrayDeviceItem } from './api';
 import type {
   AppConfig,
   AppEntry,
@@ -263,25 +266,134 @@ function trayOf(c: AppConfig | null): TrayPrefs {
   return c?.tray ?? DEFAULT_TRAY;
 }
 
-/** 原生菜单文案随生效语言下发；托盘不可用时后端空操作。 */
-async function syncTrayMenuLabels(): Promise<void> {
+/**
+ * 托盘设备条目的状态后缀：与设备卡同一套状态文案。
+ *
+ * 状态值 `idle` 在界面上的称谓是「在线」（值本身是后端契约，不改）。
+ */
+function trayStatusText(status: DeviceStatusView | undefined): string {
+  if (status === 'connected') return translateNow('device.status.connected');
+  if (status === 'idle') return translateNow('device.status.online');
+  if (status === 'offline') return translateNow('device.status.offline');
+  return translateNow('device.status.unknown');
+}
+
+/**
+ * 整份托盘菜单模型：语言与每台设备的可用性都由这里算好，原生菜单只负责显示。
+ *
+ * 已连接的设备可点（切到它的投屏窗口）；可连接的设备可点（直接发起连接）；
+ * 其余（离线 USB、检测中、没有连接标识）显示为不可点，但仍列出来供确认状态。
+ */
+function trayMenuModel(): {
+  show: string;
+  quickOpen: string;
+  quit: string;
+  devices: TrayDeviceItem[];
+} {
+  const statuses = get(deviceStatus);
+  const items = get(sortedDevices).map((device): TrayDeviceItem => {
+    const status = statuses[device.id];
+    return {
+      id: device.id,
+      label: translateNow('tray.deviceItem', {
+        alias: device.alias,
+        status: trayStatusText(status),
+      }),
+      enabled: status === 'connected' || canConnect(device, status),
+    };
+  });
+  return {
+    show: translateNow('tray.menu.show'),
+    quickOpen: translateNow('tray.menu.quickOpen'),
+    quit: translateNow('tray.menu.quit'),
+    devices: items,
+  };
+}
+
+/** 已下发的菜单键：内容没变时不重复重建原生菜单。 */
+let trayMenuKey = '';
+/** 菜单命令串行执行：状态连续变化时，先到的旧模型不会覆盖后到的新模型。 */
+let trayMenuChain: Promise<void> = Promise.resolve();
+const TRAY_MENU_DEBOUNCE_MS = 150;
+let trayMenuTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function applyTrayMenu(force: boolean): Promise<void> {
+  const model = trayMenuModel();
+  const key = JSON.stringify(model);
+  if (!force && key === trayMenuKey) return;
+  trayMenuKey = key;
   try {
-    await setTrayMenuLabels(translateNow('tray.menu.show'), translateNow('tray.menu.quit'));
+    await setTrayMenu(model.show, model.quickOpen, model.quit, model.devices);
   } catch (e) {
-    console.error('同步托盘菜单文案失败', e);
+    // 允许下一轮重试同一份内容。
+    if (trayMenuKey === key) trayMenuKey = '';
+    console.error('同步托盘菜单失败', e);
   }
 }
 
-resolvedLang.subscribe(() => void syncTrayMenuLabels());
+function syncTrayMenu(force = false): Promise<void> {
+  const run = trayMenuChain
+    .then(() => applyTrayMenu(force))
+    .catch((e) => console.error('同步托盘菜单失败', e));
+  trayMenuChain = run;
+  return run;
+}
 
-/** 启动时读取托盘能力并同步一次菜单文案。 */
+/** 设备、状态、排序或语言变化后去抖同步；托盘不可用时直接跳过。 */
+function scheduleTrayMenuSync(): void {
+  if (!get(trayReady)) return;
+  if (trayMenuTimer) clearTimeout(trayMenuTimer);
+  trayMenuTimer = setTimeout(() => {
+    trayMenuTimer = null;
+    void syncTrayMenu();
+  }, TRAY_MENU_DEBOUNCE_MS);
+}
+
+/** 启动时读取托盘能力并同步一次完整菜单（设备条目随后的变化经订阅更新）。 */
 export async function initTray(): Promise<void> {
   try {
     trayReady.set(await getTrayStatus());
   } catch (e) {
     console.error('读取托盘状态失败', e);
   }
-  await syncTrayMenuLabels();
+  if (!get(trayReady)) return;
+  // 设备列表（含排序）、运行态与界面语言都会改变菜单内容；订阅放在这里，
+  // 既确保只注册一次，也避开模块求值期对后续 store 的引用。
+  sortedDevices.subscribe(() => scheduleTrayMenuSync());
+  deviceStatus.subscribe(() => scheduleTrayMenuSync());
+  resolvedLang.subscribe(() => scheduleTrayMenuSync());
+  await syncTrayMenu(true);
+}
+
+/**
+ * 托盘「快速打开设备」：已连接 → 切到它的投屏窗口；可连接 → 直接发起连接。
+ *
+ * 失败（或菜单点下时状态已变化）就把主窗口带回前台：连接结果与错误提示都在设备页，
+ * 用户不必再点一次托盘图标。用户主动收进托盘时由 Rust 侧按隐藏态拒绝显示。
+ */
+async function openDeviceFromTray(deviceId: string): Promise<void> {
+  const device = get(devices).find((d) => d.id === deviceId);
+  if (device) {
+    const status = get(deviceStatus)[deviceId];
+    try {
+      if (status === 'connected') {
+        await focusMirrorWindow(deviceId);
+        return;
+      }
+      if (canConnect(device, status)) {
+        await connectDevice(deviceId);
+        return;
+      }
+    } catch (e) {
+      console.error('托盘快速打开设备失败', e);
+    }
+  }
+  try {
+    await setTrayHidden(false);
+    await bringMainWindowToFrontCmd();
+  } catch (e) {
+    console.error('托盘快速打开失败后显示主窗口失败', e);
+  }
 }
 
 export const localControlStatus = writable<LocalControlRuntimeStatus>({
@@ -1627,6 +1739,10 @@ export async function initApp(): Promise<void> {
   void listen(EVENT_TRAY_QUIT, () => void quitApplication()).catch((e) =>
     console.error('订阅托盘退出事件失败', e),
   );
+  // 托盘「快速打开设备」：负载是设备 id，连接还是切窗口由前端按设备状态决定。
+  void listen<string>(EVENT_TRAY_OPEN_DEVICE, (e) =>
+    void openDeviceFromTray(e.payload),
+  ).catch((e) => console.error('订阅托盘快速打开事件失败', e));
   // 标题栏所需的两处窗口状态（app-shell 规格「自定义标题栏」）：不等它 —— 外壳先上屏，
   // 查询通常在首帧绘制之前就回来（本地 IPC），因此不会出现控件后到的跳动。
   void initWindowChrome();
