@@ -4,19 +4,18 @@
 //! scrcpy 的投屏窗口由 scrcpy 自己创建，不是本应用的 Tauri 窗口：既不能往它的标题栏里加按钮，
 //! 也拿不到它的窗口句柄。这里按**子进程 PID** 用 `EnumWindows` 找到 SDL 窗口（类名
 //! `SDL_app`），在不接管窗口的前提下做两件事：
-//! - **设备卡上的「移动窗口」**：按住左键拖动时由前端逐帧调用 [`move_window_drag`]，
+//! - **悬浮按键条上的「移动窗口」**：按住左键拖动时由前端逐帧调用 [`move_window_drag`]，
 //!   后端读系统光标、按位移 `SetWindowPos`。不用 WebView 的坐标换算，跨 DPI 屏幕也成立；
 //! - **记住位置**：后台线程观察窗口位置，用户直接拖原生标题栏也会在停稳后写入配置
-//!   （[`Tracker`] 先等启动期的窗口摆放稳定下来，只记之后的变化）；设备卡拖动结束时
+//!   （[`Tracker`] 先等启动期的窗口摆放稳定下来，只记之后的变化）；悬浮条拖动结束时
 //!   直接写一次。下次连接由 `session::start_session` 以 `--window-x` / `--window-y` 恢复。
 //!
 //! 位置一律记**内容区左上角**的屏幕坐标（物理像素），与 scrcpy 的 `--window-x` /
 //! `--window-y` 同口径。窗口外框（标题栏 / 边框）由系统向外扩张，不在记录范围内。
 //!
 //! ## 平台范围
-//! 目前只有 Windows 有实现：其它平台 [`supported`] 为 `false`，前端因此不显示入口，
-//! 三个拖动命令也只返回「不支持」。位置记忆本身是平台无关的配置字段，后续接入时只需补
-//! 各自的窗口查找实现。
+//! 目前只有 Windows 有实现：其它平台不会创建悬浮按键条，移动命令也是空操作。位置记忆
+//! 本身是平台无关的配置字段，后续接入时只需补各自的窗口查找实现。
 
 use crate::ui_message::UserError;
 use std::sync::{Arc, Mutex};
@@ -29,33 +28,6 @@ const TRACK_TICK: Duration = Duration::from_millis(400);
 const STABLE_TICKS: u32 = 4;
 /// 基线建立后，位置连续不变的确认次数（避开拖动途中的一帧抖动）。
 const MOVE_SETTLE_TICKS: u32 = 2;
-
-/// 后端是否支持拖动投屏窗口（目前只有 Windows）。
-pub const fn supported() -> bool {
-    cfg!(windows)
-}
-
-/// 前端启动时读取一次：不支持时设备卡上不出现「移动窗口」。
-#[tauri::command]
-pub fn get_window_drag_status() -> bool {
-    supported()
-}
-
-/// 开始拖动某台设备最近一个运行中会话的投屏窗口。
-#[tauri::command]
-pub fn begin_window_drag(app: AppHandle, device_id: String) -> Result<(), UserError> {
-    #[cfg(windows)]
-    {
-        imp::begin(&app, &device_id)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (&app, &device_id);
-        Err(UserError::new(
-            crate::ui_message::codes::WINDOW_MOVE_UNSUPPORTED,
-        ))
-    }
-}
 
 /// 把窗口移到「当前光标 − 按下时光标」的位移处；返回拖动是否仍在进行。
 ///
@@ -220,7 +192,6 @@ fn remember(app: &AppHandle, device_id: &str, pos: (i32, i32)) {
 mod imp {
     use super::{remember, Tracker, TRACK_TICK};
     use crate::logger;
-    use crate::session;
     use std::sync::{Arc, Mutex};
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -369,20 +340,6 @@ mod imp {
         if let Some(pos) = client_origin(hwnd) {
             remember(app, &drag.device_id, pos);
         }
-    }
-
-    pub(super) fn begin(
-        app: &AppHandle,
-        device_id: &str,
-    ) -> Result<(), crate::ui_message::UserError> {
-        use tauri::Manager;
-        let state = app.state::<crate::AppState>();
-        let record = session::active_record(&state, device_id)
-            .ok_or_else(|| unavailable("该设备没有运行中的投屏窗口"))?;
-        let hwnd = find_window(record.pid).ok_or_else(|| {
-            unavailable("尚未找到投屏窗口（可能正在打开，或本次会话使用了 --no-window）")
-        })?;
-        start(app, device_id, hwnd)
     }
 
     /// 以调用方已经锁定的窗口开始拖动。

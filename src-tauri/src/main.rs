@@ -426,8 +426,6 @@ fn main() {
             session::list_sessions,
             session::get_session_log,
             session::clear_session_log,
-            window_drag::get_window_drag_status,
-            window_drag::begin_window_drag,
             window_drag::move_window_drag,
             window_drag::end_window_drag,
             key_bar::press_floating_key,

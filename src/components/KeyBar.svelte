@@ -34,7 +34,7 @@
   let chain: Promise<void> = Promise.resolve();
 
   // ── 拖动投屏窗口 ──
-  // 与设备卡的「移动窗口」是同一套后端命令；这里只把指针生命周期翻译成
+  // 移动复用 `window_drag` 的后端命令；这里只把指针生命周期翻译成
   // 「开始 → 逐帧移动 → 结束并保存」，坐标全部由后端按系统光标计算。
   let dragPointer = -1;
   /** begin 已成功、后端正在按光标移动窗口。 */
@@ -181,7 +181,7 @@
     on:pointerdown={onDragPointerDown}
     on:contextmenu|preventDefault
   >
-    <Move size={16} strokeWidth={2} aria-hidden="true" />
+    <Move size={20} strokeWidth={2} aria-hidden="true" />
   </button>
 
   <span class="sep" aria-hidden="true"></span>
@@ -196,21 +196,8 @@
     on:click={() => press('volumeDown')}
     on:contextmenu|preventDefault
   >
-    <Volume1 size={17} strokeWidth={2} aria-hidden="true" />
+    <Volume1 size={20} strokeWidth={2} aria-hidden="true" />
     <span class="mark" aria-hidden="true">−</span>
-  </button>
-
-  <button
-    type="button"
-    class="key power"
-    class:pressed={pressed === 'power'}
-    class:failed={failed === 'power'}
-    aria-label={$t('keyBar.power')}
-    title={tip('power', $t('keyBar.power'))}
-    on:click={() => press('power')}
-    on:contextmenu|preventDefault
-  >
-    <Power size={18} strokeWidth={2} aria-hidden="true" />
   </button>
 
   <button
@@ -223,8 +210,23 @@
     on:click={() => press('volumeUp')}
     on:contextmenu|preventDefault
   >
-    <Volume2 size={17} strokeWidth={2} aria-hidden="true" />
+    <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
     <span class="mark" aria-hidden="true">+</span>
+  </button>
+
+  <span class="sep" aria-hidden="true"></span>
+
+  <button
+    type="button"
+    class="key power"
+    class:pressed={pressed === 'power'}
+    class:failed={failed === 'power'}
+    aria-label={$t('keyBar.power')}
+    title={tip('power', $t('keyBar.power'))}
+    on:click={() => press('power')}
+    on:contextmenu|preventDefault
+  >
+    <Power size={21} strokeWidth={2} aria-hidden="true" />
   </button>
 </div>
 
@@ -236,10 +238,10 @@
     gap: 2px;
     width: 100%;
     height: 100%;
-    padding: 4px 5px;
+    padding: 4px 6px;
     box-sizing: border-box;
     border: 1px solid var(--bar-border);
-    border-radius: 10px;
+    border-radius: 11px;
     background: var(--bar-bg);
     transition: border-color 120ms ease;
   }
@@ -253,11 +255,11 @@
     align-items: center;
     justify-content: center;
     gap: 1px;
-    width: 36px;
-    height: 32px;
+    width: 44px;
+    height: 38px;
     padding: 0;
     border: 0;
-    border-radius: 7px;
+    border-radius: 8px;
     background: transparent;
     color: var(--bar-text);
     font: inherit;
@@ -298,12 +300,12 @@
   .sep {
     flex: none;
     width: 1px;
-    height: 18px;
+    height: 20px;
     background: var(--bar-border);
   }
 
   .mark {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     line-height: 1;
     margin-top: 1px;

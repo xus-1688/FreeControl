@@ -103,13 +103,9 @@ pub mod codes {
     pub const SESSION_WINDOW_ARRANGEMENT_DEGRADED: &str = "session.windowArrangementDegraded";
     pub const SESSION_TIME_SAVE_FAILED: &str = "session.timeSaveFailed";
 
-    // 投屏窗口拖动（`window_drag`）：无窗口 / 窗口不可移动，与平台不支持分开 ——
-    // 前者用户可以先还原窗口或换一个会话，后者只能换平台。两个常量各只在部分平台被引用
-    // （Windows 用前者，其它平台用后者），故对本平台未引用的那个不作未使用告警。
+    // 投屏窗口拖动（`window_drag`）：悬浮条没有可拖动的目标窗口，或窗口暂时不可移动。
     #[allow(dead_code)]
     pub const WINDOW_MOVE_UNAVAILABLE: &str = "window.moveUnavailable";
-    #[allow(dead_code)]
-    pub const WINDOW_MOVE_UNSUPPORTED: &str = "window.moveUnsupported";
 
     // 投屏悬浮按键条（`key_bar`）：没有前台投屏 / 发送失败 / 平台不支持。
     // 同样按平台分用，未引用的常量不告警。

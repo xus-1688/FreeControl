@@ -2,7 +2,7 @@
 //!
 //! scrcpy 的投屏窗口不属于本应用，没法往里加按钮。这里单独创建一个小型、置顶、
 //! 不抢焦点的窗口，只在**投屏窗口本身位于前台**时贴到它的内容区下方，提供
-//! 「移动窗口」与音量 − / 电源 / 音量 + 四个按键；移动复用 `window_drag` 的拖动
+//! 「移动窗口」与音量 − / 音量 + / 电源四个按键；移动复用 `window_drag` 的拖动
 //! 命令，按键经 `adb shell input keyevent` 发给该窗口对应的设备。
 //!
 //! 几何一律按**物理像素**计算（Win32 与 scrcpy 同一坐标系）；悬浮条的尺寸从它自己的
@@ -24,8 +24,8 @@ use tauri::AppHandle;
 /// 跟随线程的检查间隔：前台窗口变化要尽快反映，又不必每帧都查。
 const TICK: Duration = Duration::from_millis(35);
 /// 悬浮条的初始逻辑尺寸；实际物理尺寸随显示器 DPI 缩放，位置计算读窗口矩形。
-const BAR_WIDTH: f64 = 168.0;
-const BAR_HEIGHT: f64 = 40.0;
+const BAR_WIDTH: f64 = 208.0;
+const BAR_HEIGHT: f64 = 48.0;
 
 /// 悬浮条上的按键（与前端 `FloatingKey` 一一对应）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

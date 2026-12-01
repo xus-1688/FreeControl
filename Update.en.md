@@ -2,6 +2,13 @@
 
 <a href="Update.md">中文</a> | English
 
+## v2.9.1
+
+### Improved
+
+- Removed the Move Window button from device cards; moving a mirror window now happens from the floating key bar below the window.
+- The floating key bar's buttons are larger, with volume down and up side by side and the power key moved to the far right.
+
 ## v2.9.0
 
 ### New

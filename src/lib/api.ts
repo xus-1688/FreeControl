@@ -152,14 +152,8 @@ export const clearSessionLog = (sessionId: string): Promise<void> =>
 // ── 投屏窗口拖动与位置记忆（`window_drag`）──
 //
 // scrcpy 的窗口不是本应用的窗口，后端按 PID 找到它并用 Win32 移动；前端只负责
-// 「按住时逐帧请求移动、松手时结束」。是否可用由后端在启动时给出（只有 Windows 为 true）。
+// 「按住时逐帧请求移动、松手时结束」。目标由后端按前台投屏窗口匹配。
 
-/** 当前平台是否支持拖动投屏窗口（启动时取一次，设备卡据此显示「移动窗口」）。 */
-export const getWindowDragStatus = (): Promise<boolean> =>
-  invoke('get_window_drag_status');
-/** 开始拖动该设备最近一个运行中会话的投屏窗口。 */
-export const beginWindowDrag = (deviceId: string): Promise<void> =>
-  invoke('begin_window_drag', { deviceId });
 /** 按光标位移移动窗口；返回拖动是否仍在进行（false = 左键已松开，后端已保存）。 */
 export const moveWindowDrag = (): Promise<boolean> => invoke('move_window_drag');
 /** 结束拖动并保存最终位置（幂等）。 */

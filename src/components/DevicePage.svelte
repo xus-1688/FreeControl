@@ -34,7 +34,6 @@
     revealSessionOutput,
     connectDevice,
     disconnectDevice,
-    windowDragReady,
     connectAll,
     disconnectAll,
     canConnect,
@@ -45,7 +44,6 @@
   } from '../lib/store';
   import { t, type MessageKey } from '../lib/i18n';
   import { errorTextOf, type Translate } from '../lib/message';
-  import { beginWindowDrag, moveWindowDrag, endWindowDrag } from '../lib/api';
   import { tip } from '../lib/tooltip';
   import { fade } from 'svelte/transition';
   import { DIALOG_FADE, DIALOG_SCALE, dialogScale } from '../lib/motion';
@@ -83,7 +81,6 @@
     LayoutList,
     LayoutGrid,
     StretchHorizontal,
-    Move,
   } from 'lucide-svelte';
 
   // ── 列表密度（spec「设备列表显示密度」）──
@@ -111,7 +108,7 @@
   // ── 行内问题指示（spec「行内问题指示与行高稳定」）──
   // 动作失败与输入校验分开：前者只留短标签 / 图标，详情进提示层；后者继续内联可见。
   type RowActionFailure = {
-    kind: 'connect' | 'disconnect' | 'delete' | 'move';
+    kind: 'connect' | 'disconnect' | 'delete';
     error: unknown;
   };
   let rowActionErr: Record<string, RowActionFailure | null> = {};
@@ -128,9 +125,7 @@
               ? 'device.issue.connectFailed'
               : fail.kind === 'disconnect'
                 ? 'device.issue.disconnectFailed'
-                : fail.kind === 'delete'
-                  ? 'device.issue.deleteFailed'
-                  : 'device.issue.moveFailed',
+                : 'device.issue.deleteFailed',
           ),
           detail: errorTextOf(fail.error, $t),
           tone: 'danger',
@@ -804,107 +799,6 @@
     }
   }
 
-  // ── 移动投屏窗口（window_drag）──
-  //
-  // scrcpy 的窗口不属于本应用：按住设备卡上的「移动窗口」时，后端按系统光标的位移
-  // `SetWindowPos` 移动它。这里只把 pointer 生命周期翻译成「开始 → 逐帧移动 → 结束并保存」，
-  // 不做坐标换算 —— WebView 的缩放 / DPI 与窗口所在显示器无关，交给后端的系统光标。
-  type MoveDrag = { deviceId: string; pointerId: number };
-  let moveDrag: MoveDrag | null = null;
-  /** begin 已成功、后端正在按光标移动窗口。 */
-  let moveActive = false;
-  let moveFrame = 0;
-  let moveButton: HTMLElement | null = null;
-
-  function removeMoveListeners(): void {
-    window.removeEventListener('pointermove', onMovePointerMove);
-    window.removeEventListener('pointerup', onMovePointerUp);
-    window.removeEventListener('pointercancel', onMovePointerUp);
-    if (moveFrame) {
-      cancelAnimationFrame(moveFrame);
-      moveFrame = 0;
-    }
-  }
-
-  /** 收尾一次拖动：解绑监听、释放捕获；后端仍在拖时让它结束并保存位置。 */
-  function finishMoveDrag(error?: unknown): void {
-    const drag = moveDrag;
-    if (!drag) return;
-    const wasActive = moveActive;
-    moveDrag = null;
-    moveActive = false;
-    removeMoveListeners();
-    try {
-      moveButton?.releasePointerCapture?.(drag.pointerId);
-    } catch {
-      // 指针已释放 / 按钮已卸载时捕获早已失效，忽略。
-    }
-    moveButton = null;
-    if (wasActive) {
-      endWindowDrag().catch((e) => {
-        rowActionErr = { ...rowActionErr, [drag.deviceId]: { kind: 'move', error: e } };
-      });
-    }
-    if (error !== undefined) {
-      rowActionErr = { ...rowActionErr, [drag.deviceId]: { kind: 'move', error } };
-    }
-  }
-
-  function onMovePointerDown(e: PointerEvent, d: Device): void {
-    if (e.button !== 0 || moveDrag) return;
-    e.preventDefault();
-    e.stopPropagation();
-    rowActionErr = { ...rowActionErr, [d.id]: null };
-    const button = e.currentTarget as HTMLElement;
-    moveDrag = { deviceId: d.id, pointerId: e.pointerId };
-    moveButton = button;
-    try {
-      button.setPointerCapture(e.pointerId);
-    } catch {
-      // 捕获失败不影响拖动：监听本来就在 window 上。
-    }
-    window.addEventListener('pointermove', onMovePointerMove);
-    window.addEventListener('pointerup', onMovePointerUp);
-    window.addEventListener('pointercancel', onMovePointerUp);
-    beginWindowDrag(d.id)
-      .then(() => {
-        // 按下后随即松开（begin 还没返回）：不要再进入拖动状态，并把后端刚建立的拖动结束掉。
-        if (!moveDrag || moveDrag.pointerId !== e.pointerId) {
-          void endWindowDrag().catch(() => {});
-          return;
-        }
-        moveActive = true;
-      })
-      .catch((err) => {
-        finishMoveDrag();
-        rowActionErr = { ...rowActionErr, [d.id]: { kind: 'move', error: err } };
-      });
-  }
-
-  function onMovePointerMove(e: PointerEvent): void {
-    if (!moveDrag || e.pointerId !== moveDrag.pointerId || !moveActive) return;
-    if (moveFrame) return;
-    // 一帧只发一次 IPC：指针事件的频率远高于窗口重绘，逐条调用只会排队。
-    moveFrame = requestAnimationFrame(() => {
-      moveFrame = 0;
-      if (!moveActive || !moveDrag) return;
-      moveWindowDrag()
-        .then((alive) => {
-          // 左键已在窗口外松开：后端自行结束并保存了位置，前端只收尾。
-          if (!alive) finishMoveDrag();
-        })
-        .catch((err) => finishMoveDrag(err));
-    });
-  }
-
-  function onMovePointerUp(e: PointerEvent): void {
-    if (!moveDrag || e.pointerId !== moveDrag.pointerId) return;
-    finishMoveDrag();
-  }
-
-  // 组件卸载时若仍在拖动（换页 / 关窗）：结束并保存，不把窗口留在半路。
-  onDestroy(() => finishMoveDrag());
-
   /** 全部连接（tasks 9.2）：只提交在线且未连接的设备，离线设备不会被尝试。 */
   async function onConnectAll(): Promise<void> {
     toolBusy = true;
@@ -1328,25 +1222,6 @@
                   on:click|stopPropagation={() => onConnect(d)}
                 >
                   <Zap /> {busy[d.id] ? $t('device.connecting') : $t('device.connect')}
-                </button>
-              </span>
-            {/if}
-            {#if s === 'connected' && $windowDragReady}
-              <!-- 拖动投屏窗口：入口只在已连接且平台支持时出现（能力由后端给出）。
-                   按住拖动时后端按系统光标移动 scrcpy 窗口，松手保存位置。 -->
-              <span class="tip-host" use:tip={$t('device.moveWindowTip')}>
-                <button
-                  type="button"
-                  class="btn sm ghost dev-move"
-                  class:active={moveDrag?.deviceId === d.id}
-                  disabled={busy[d.id]}
-                  aria-label={$t('device.moveWindow')}
-                  on:pointerdown={(e) => onMovePointerDown(e, d)}
-                  on:click|stopPropagation
-                  on:dblclick|stopPropagation
-                >
-                  <Move />
-                  {#if !compactView}{$t('device.moveWindow')}{/if}
                 </button>
               </span>
             {/if}

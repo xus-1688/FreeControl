@@ -491,13 +491,11 @@ export const en: Record<MessageKey, string> = {
   "device.issue.connectFailed": "Connection failed",
   "device.issue.disconnectFailed": "Disconnect failed",
   "device.issue.deleteFailed": "Delete failed",
-  "device.issue.moveFailed": "Move failed",
   "device.issue.notice": "Device notice",
   "session.timeSaveFailed":
     "The session started, but the last-started time was not saved (the connection is unaffected)",
   "window.moveUnavailable":
     "No mirror window to move (it may be opening, minimized, maximized, or this session uses --no-window)",
-  "window.moveUnsupported": "Moving the mirror window is not supported on this platform",
   "keyBar.move": "Move window",
   "keyBar.volumeDown": "Volume down",
   "keyBar.volumeUp": "Volume up",
@@ -555,9 +553,6 @@ export const en: Record<MessageKey, string> = {
   "appList.feedback.current": "Opened {name} in the current window",
   "appList.feedback.started": "Started mirroring and opened {name}",
   "appList.feedback.newWindow": "Opened {name} in a new window",
-  "device.moveWindow": "Move window",
-  "device.moveWindowTip":
-    "Hold the left mouse button and drag to move this device's mirror window; release to remember the position for the next connection",
   "device.log": "Log",
   "device.logTip": "View this session's output on the Settings page (for troubleshooting)",
   "device.params": "Parameters",
